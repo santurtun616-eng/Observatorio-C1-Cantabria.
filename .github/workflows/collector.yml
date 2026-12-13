@@ -2,7 +2,8 @@ name: Captura C1
 on:
   workflow_dispatch:
   schedule:
-    - cron: '3,33 * * * *'
+    - cron: '7/5 * * * *'
+    - cron: '2 * * * *'
   push:
     branches: [main]
     paths:
@@ -19,7 +20,7 @@ concurrency:
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 8
     steps:
       - name: Código actualizado
         uses: actions/checkout@v4
@@ -42,7 +43,7 @@ jobs:
         run: |
           cp source/collector.py storage/collector.py
           cp source/report.py storage/report.py
-      - name: Recoger y guardar cada cinco minutos durante media hora
+      - name: Captura única y guardado persistente
         working-directory: storage
         env:
           GTFS_STATIC_URL: ${{ vars.GTFS_STATIC_URL }}
@@ -52,25 +53,21 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           failed=0
-          for attempt in 1 2 3 4 5 6; do
-            echo "::group::Muestra ${attempt} de 6"
-            if ! python collector.py; then
-              echo "::error::Error de captura en muestra ${attempt}"
-              failed=1
-            fi
-            if ! python report.py; then
-              echo "::error::Error al generar el informe en muestra ${attempt}"
-              failed=1
-            fi
-            git add data/
-            if ! git diff --cached --quiet; then
-              git commit -m "Datos C1 - muestra ${attempt}"
-              git pull --rebase origin datos-c1
-              git push origin HEAD:datos-c1
-            fi
-            echo "::endgroup::"
-            if [ "$attempt" -lt 6 ]; then
-              sleep 300
-            fi
-          done
+          if ! python collector.py; then
+            echo "Primer intento fallido; reintento en 15 segundos"
+            sleep 15
+            python collector.py || failed=1
+          fi
+          python report.py || failed=1
+          git add data/
+          if ! git diff --cached --quiet; then
+            git commit -m "Datos C1 - captura"
+            for attempt in 1 2 3; do
+              if git pull --rebase origin datos-c1 && git push origin HEAD:datos-c1; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then exit 1; fi
+              sleep 10
+            done
+          fi
           exit "$failed"
